@@ -1,10 +1,14 @@
 """Dual-state directed message passing and dual-scale reaction memory."""
+
 from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
+
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
+
 from .decoder import Attention
 
 NODE_VOCABULARY_KEYS = (
@@ -22,16 +26,12 @@ NODE_VOCABULARY_KEYS = (
 
 @dataclass
 class ReactionEncoderConfig:
-    """Architecture configuration; dimensions are not hard-coded in modules."""
-
     node_hidden_dim: int = 256
     edge_hidden_dim: int = 128
-    reaction_dim: int = 256
     num_message_passing_layers: int = 3
     dropout: float = 0.1
     category_embedding_dim: int = 32
     distance_embedding_dim: int = 16
-    node_flag_dim: int | None = None
 
 
 def _vocab_size(feature_vocab: Mapping[str, Any], key: str) -> int:
@@ -49,13 +49,14 @@ def _tensor(batch: Mapping[str, Any], key: str) -> Tensor:
 
 
 class AtomStateEncoder(nn.Module):
-    """Shared reactant/product atom-state categorical encoder."""
-
     def __init__(self, config: ReactionEncoderConfig, feature_vocab: Mapping[str, Any], node_flag_dim: int) -> None:
         super().__init__()
         self.node_flag_dim = node_flag_dim
         self.embeddings = nn.ModuleList(
-            [nn.Embedding(_vocab_size(feature_vocab, key), config.category_embedding_dim) for key in NODE_VOCABULARY_KEYS]
+            [
+                nn.Embedding(_vocab_size(feature_vocab, key), config.category_embedding_dim)
+                for key in NODE_VOCABULARY_KEYS
+            ]
         )
         state_input_dim = len(NODE_VOCABULARY_KEYS) * config.category_embedding_dim
         self.state_mlp = nn.Sequential(
@@ -64,7 +65,9 @@ class AtomStateEncoder(nn.Module):
             nn.GELU(),
             nn.Dropout(config.dropout),
         )
-        self.distance_embedding = nn.Embedding(_vocab_size(feature_vocab, "distance_labels"), config.distance_embedding_dim)
+        self.distance_embedding = nn.Embedding(
+            _vocab_size(feature_vocab, "distance_labels"), config.distance_embedding_dim
+        )
         fusion_input_dim = 2 * config.node_hidden_dim + 2 + node_flag_dim + config.distance_embedding_dim
         self.node_mlp = nn.Sequential(
             nn.Linear(fusion_input_dim, config.node_hidden_dim),
@@ -107,15 +110,11 @@ class AtomStateEncoder(nn.Module):
 
 
 class BondStateEncoder(nn.Module):
-    """Shared reactant/product bond-state categorical encoder."""
-
     def __init__(self, config: ReactionEncoderConfig, feature_vocab: Mapping[str, Any]) -> None:
         super().__init__()
         embedding_dim = config.category_embedding_dim
         self.bond_type_embedding = nn.Embedding(_vocab_size(feature_vocab, "bond_type"), embedding_dim)
         self.bond_stereo_embedding = nn.Embedding(_vocab_size(feature_vocab, "bond_stereo"), embedding_dim)
-        # Preprocessing stores bond flags as raw uint8 0/1, unlike node
-        # aromatic/ring categories which use the four-entry binary vocabulary.
         self.conjugation_embedding = nn.Embedding(2, embedding_dim)
         self.ring_embedding = nn.Embedding(2, embedding_dim)
         self.change_embedding = nn.Embedding(_vocab_size(feature_vocab, "edge_change"), embedding_dim)
@@ -208,7 +207,12 @@ class DualStateDMPNN(nn.Module):
             raise ValueError("edge_state and edge_index must contain the same number of edges")
         num_nodes, num_edges = node_state.shape[0], edge_index.shape[1]
         source, target = edge_index[0].long(), edge_index[1].long()
-        if num_edges and (torch.any(source < 0) or torch.any(target < 0) or torch.any(source >= num_nodes) or torch.any(target >= num_nodes)):
+        if num_edges and (
+            torch.any(source < 0)
+            or torch.any(target < 0)
+            or torch.any(source >= num_nodes)
+            or torch.any(target >= num_nodes)
+        ):
             raise ValueError("edge_index contains a node outside the batch")
         messages = self.initial_message(torch.cat((node_state[source], edge_state), dim=-1))
         reverse = self._reverse_edge_index(edge_index, num_nodes)
@@ -219,13 +223,10 @@ class DualStateDMPNN(nn.Module):
             aggregate = incoming[source] - messages[reverse]
             update_input = input_layer(torch.cat((node_state[source], edge_state, aggregate), dim=-1))
             updated = gru(update_input, messages)
-            # Dimensions match, so a residual can be applied safely.
             messages = messages + self.dropout(F.gelu(norm(updated)))
         incoming = messages.new_zeros((num_nodes, self.message_dim))
         incoming.index_add_(0, target, messages)
         return self.readout(torch.cat((node_state, incoming), dim=-1))
-
-
 
 
 def collate_reaction_graphs(samples: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -233,8 +234,14 @@ def collate_reaction_graphs(samples: Sequence[Mapping[str, Any]]) -> dict[str, A
     if not samples:
         raise ValueError("cannot collate an empty graph batch")
     node_keys = ("node_cat_reactant", "node_cat_product", "node_present", "node_flags", "node_distance")
-    edge_keys = ("edge_cat_reactant", "edge_cat_product", "edge_flags", "edge_change",
-                 "edge_flags_reactant", "edge_flags_product")
+    edge_keys = (
+        "edge_cat_reactant",
+        "edge_cat_product",
+        "edge_flags",
+        "edge_change",
+        "edge_flags_reactant",
+        "edge_flags_product",
+    )
     output: dict[str, Tensor] = {}
     for key in node_keys:
         output[key] = torch.cat([_tensor(sample, key) for sample in samples], dim=0)
@@ -252,33 +259,43 @@ def collate_reaction_graphs(samples: Sequence[Mapping[str, Any]]) -> dict[str, A
     output["batch"] = torch.cat(batch_indices, dim=0)
     return output
 
+
 class DualScaleMemory(nn.Module):
     def __init__(self, c, vocab):
         super().__init__()
-        gc = ReactionEncoderConfig(node_hidden_dim=c.graph_width, edge_hidden_dim=192,
-            reaction_dim=c.width, num_message_passing_layers=c.graph_layers, dropout=c.dropout)
-        self.atom = AtomStateEncoder(gc, vocab, len(vocab['node_flag_columns']))
+        gc = ReactionEncoderConfig(
+            node_hidden_dim=c.graph_width,
+            edge_hidden_dim=192,
+            num_message_passing_layers=c.graph_layers,
+            dropout=c.dropout,
+        )
+        self.atom = AtomStateEncoder(gc, vocab, len(vocab["node_flag_columns"]))
         self.bond = BondStateEncoder(gc, vocab)
         self.message = DualStateDMPNN(gc)
         self.project = nn.Sequential(nn.Linear(c.graph_width, c.width), nn.LayerNorm(c.width))
         self.queries = nn.Parameter(torch.empty(c.slots, c.width))
         self.null_local = nn.Parameter(torch.empty(1, c.width))
-        self.pool = Attention(c, True)
+        self.pool = Attention(c)
         self.global_norm = nn.LayerNorm(c.width)
 
     def forward(self, b):
-        atom = self.atom(b['node_cat_reactant'], b['node_cat_product'], b['node_present'],
-                         b['node_flags'], b['node_distance'])
-        bond = self.bond(b['edge_cat_reactant'], b['edge_cat_product'], b['edge_change'],
-                         b['edge_flags_reactant'], b['edge_flags_product'])
-        nodes = self.project(self.message(atom, bond, b['edge_index']))
-        # Indices and padding masks are made on CPU once per batch; no per-graph GPU loop.
-        padded = torch.cat((nodes, nodes.new_zeros(1, nodes.shape[-1])), 0)[b['padded_indices']]
+        atom = self.atom(
+            b["node_cat_reactant"], b["node_cat_product"], b["node_present"], b["node_flags"], b["node_distance"]
+        )
+        bond = self.bond(
+            b["edge_cat_reactant"],
+            b["edge_cat_product"],
+            b["edge_change"],
+            b["edge_flags_reactant"],
+            b["edge_flags_product"],
+        )
+        nodes = self.project(self.message(atom, bond, b["edge_index"]))
+        padded = torch.cat((nodes, nodes.new_zeros(1, nodes.shape[-1])), 0)[b["padded_indices"]]
         query = self.queries[None].expand(padded.shape[0], -1, -1)
-        glob, _ = self.pool(query, padded, b['node_valid'][:, None, None, :])
+        glob, _ = self.pool(query, padded, b["node_valid"][:, None, None, :])
         glob = self.global_norm(glob + query)
         local = torch.cat((padded, self.null_local[None].expand(padded.shape[0], -1, -1)), 1)
         count = glob.shape[0] // 2
-        # First half: independent unmapped molecular graphs. Second half: mapped local graphs.
-        local = local[count:] * b['local_available'][:, None, None].to(local.dtype)
-        return glob[:count], local, b['local_valid'][count:]
+        # Each batch stacks global graphs before mapped local graphs.
+        local = local[count:] * b["local_available"][:, None, None].to(local.dtype)
+        return glob[:count], local, b["local_valid"][count:]

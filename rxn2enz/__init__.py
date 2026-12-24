@@ -1,4 +1,5 @@
 """Reaction-conditioned enzyme sequence generation."""
+
 from .decoder import Config
 from .model import Model
 

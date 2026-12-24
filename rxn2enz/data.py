@@ -1,14 +1,15 @@
 """Input records, graph batches, and reaction-stratified training plans."""
+
 import argparse
-from collections import Counter, defaultdict
 import hashlib
 import json
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from .decoder import AA, sequence_batch
+from .decoder import AA
 from .encoder import collate_reaction_graphs
 
 
@@ -39,6 +40,7 @@ def valid_sequence(sequence, max_aa=1020):
 
 def canonical_reaction(smiles):
     from .reaction_graph import canonical
+
     sides = smiles.split(">>")
     if len(sides) != 2 or not all(sides):
         raise ValueError("Expected reactants>>products with two nonempty sides")
@@ -46,15 +48,14 @@ def canonical_reaction(smiles):
 
 
 def build_graph(record, mapper=None):
-    """Use the explicitly supplied principal view and complete-reaction mapping."""
     from .reaction_graph import check, global_graph, local_graph, transamination_map
+
     full = canonical_reaction(record["full_reaction_smiles"])
     principal = canonical_reaction(record["principal_reaction_smiles"])
     parts = [side.split(".") for side in principal.split(">>")]
     if any(Counter(p) - Counter(f.split(".")) for p, f in zip(parts, full.split(">>"))):
         raise ValueError("Principal components must occur in the complete reaction")
-    row = dict(record, full_reaction_smiles=full, principal_components=parts,
-               rhea_ecs=record.get("target_ecs", []))
+    row = dict(record, full_reaction_smiles=full, principal_components=parts, rhea_ecs=record.get("target_ecs", []))
     global_view = global_graph(principal)
     local_view = None
     reason = record.get("local_unavailable_reason")
@@ -83,8 +84,13 @@ def build_graph(record, mapper=None):
                 reason = str(error)
     if local_view is None and not reason:
         raise ValueError("An unavailable local graph requires an explicit reason")
-    return dict(reaction_id=record["reaction_id"], global_graph=global_view, local_graph=local_view,
-                local_available=local_view is not None, local_unavailable_reason=reason)
+    return dict(
+        reaction_id=record["reaction_id"],
+        global_graph=global_view,
+        local_graph=local_view,
+        local_available=local_view is not None,
+        local_unavailable_reason=reason,
+    )
 
 
 def as_dual(graph, vocab):
@@ -98,15 +104,21 @@ def as_dual(graph, vocab):
     no_bond = torch.zeros_like(graph["edge_cat"])
     no_bond[:, 0] = vocab["bond_type"].index("NO_BOND")
     no_bond[:, 1] = vocab["bond_stereo"].index("NONE")
-    return dict(num_nodes=n, node_cat_reactant=torch.where(r[:, None], graph["node_cat"], absent),
-                node_cat_product=torch.where(p[:, None], graph["node_cat"], absent),
-                node_present=torch.stack([r, p], -1).byte(), node_flags=torch.zeros(n, 6, dtype=torch.uint8),
-                node_distance=torch.full((n,), 9, dtype=torch.long), edge_index=graph["edge_index"],
-                edge_cat_reactant=torch.where(er[:, None], graph["edge_cat"], no_bond),
-                edge_cat_product=torch.where(ep[:, None], graph["edge_cat"], no_bond),
-                edge_flags=graph["edge_flags"], edge_flags_reactant=graph["edge_flags"] * er[:, None],
-                edge_flags_product=graph["edge_flags"] * ep[:, None],
-                edge_change=torch.full((e,), vocab["edge_change"].index("UNCHANGED"), dtype=torch.long))
+    return dict(
+        num_nodes=n,
+        node_cat_reactant=torch.where(r[:, None], graph["node_cat"], absent),
+        node_cat_product=torch.where(p[:, None], graph["node_cat"], absent),
+        node_present=torch.stack([r, p], -1).byte(),
+        node_flags=torch.zeros(n, 6, dtype=torch.uint8),
+        node_distance=torch.full((n,), 9, dtype=torch.long),
+        edge_index=graph["edge_index"],
+        edge_cat_reactant=torch.where(er[:, None], graph["edge_cat"], no_bond),
+        edge_cat_product=torch.where(ep[:, None], graph["edge_cat"], no_bond),
+        edge_flags=graph["edge_flags"],
+        edge_flags_reactant=graph["edge_flags"] * er[:, None],
+        edge_flags_product=graph["edge_flags"] * ep[:, None],
+        edge_change=torch.full((e,), vocab["edge_change"].index("UNCHANGED"), dtype=torch.long),
+    )
 
 
 class GraphStore:
@@ -140,13 +152,18 @@ class GraphStore:
             local[i, :count] = g["node_distance"] <= 2
             local[i, -1] = not local[i, :count].any()
             offset += count
-        batch.update(padded_indices=padded, node_valid=valid, local_valid=local,
-                     local_available=torch.tensor(available, dtype=torch.bool))
+        batch.update(
+            padded_indices=padded,
+            node_valid=valid,
+            local_valid=local,
+            local_available=torch.tensor(available, dtype=torch.bool),
+        )
         return {key: value.to(device) for key, value in batch.items()}
 
 
 def build_artifact(records, mapper=None, compound_names=None):
     from .reaction_graph import main_view, vocabulary_metadata
+
     vocab = vocabulary_metadata()
     graphs = []
     for row in records:
@@ -163,12 +180,13 @@ def build_artifact(records, mapper=None, compound_names=None):
 
 
 def read_pairs(path, proteins=None, isolation_groups=None):
-    """Read normalized JSONL or the paired/protein Parquet tables of the release."""
+    """Read training pairs from JSONL or joined Parquet tables."""
     if Path(path).suffix != ".parquet":
         return [row for row in read_jsonl(path) if row.get("split", "train") == "train"]
     if proteins is None:
         raise ValueError("Parquet pairs require --proteins")
     import duckdb
+
     with duckdb.connect() as db:
         db.read_parquet(str(path)).create_view("pairs")
         db.read_parquet(str(proteins)).create_view("proteins")
@@ -208,13 +226,13 @@ def batches(chosen, lengths, rng, batch_size):
     rng.shuffle(chosen)
     pieces = []
     for start in range(0, len(chosen), 4096):
-        window = chosen[start:start + 4096]
+        window = chosen[start : start + 4096]
         pieces.append(window[np.argsort(lengths[window], kind="stable")])
     ordered = np.concatenate(pieces)
     full = len(ordered) // batch_size
-    complete = ordered[:full * batch_size].reshape(full, batch_size)
+    complete = ordered[: full * batch_size].reshape(full, batch_size)
     rng.shuffle(complete)
-    tail = ordered[full * batch_size:]
+    tail = ordered[full * batch_size :]
     return list(complete) + ([tail] if len(tail) else [])
 
 
@@ -228,7 +246,9 @@ def pair_groups(pairs):
 def paired_draws(groups, budget, rng, seed):
     counts = np.array([len(group) for group in groups])
     allocation = quotas(counts, budget, np.random.default_rng(seed))
-    return np.concatenate([group[rng.integers(len(group), size=int(n), dtype=np.int32)] for group, n in zip(groups, allocation)])
+    return np.concatenate(
+        [group[rng.integers(len(group), size=int(n), dtype=np.int32)] for group, n in zip(groups, allocation)]
+    )
 
 
 def main():
@@ -241,10 +261,12 @@ def main():
     mapper = None
     if args.map:
         from rxnmapper import RXNMapper
+
         mapper = RXNMapper()
     names = None
     if args.compound_names:
         from .reaction_graph import canonical, role_key
+
         names = defaultdict(set)
         for smiles, labels in json.loads(args.compound_names.read_text(encoding="utf-8")).items():
             names[role_key(canonical(smiles))].update(labels)

@@ -1,1 +1,1 @@
-"""Metrics used in the Rxn2Enz paper."""
+"""Sequence, structure, and functional evaluation."""
