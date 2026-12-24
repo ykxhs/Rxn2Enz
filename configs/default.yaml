@@ -1,0 +1,29 @@
+seed: 42
+model:
+  width: 512
+  heads: 8
+  layers: 32
+  ffn: 1024
+  graph_width: 384
+  graph_layers: 6
+  slots: 32
+  dropout: 0.1
+  max_positions: 1024
+training:
+  pretrain_epochs: 1
+  pretrain_schedule_epochs: 2
+  paired_epochs: 12
+  pretrain_batch_size: 256
+  paired_batch_size: 128
+  pretrain_microbatch: 64
+  paired_microbatch: 32
+  paired_draws: 1048576
+  warmup_steps: 1000
+  prefix_start_epoch: 10
+  prefix_length: 32
+  prefix_weight: 5.0
+  min_aa: 50
+  max_aa: 1020
+  graph_node_budget: 24000
+  activation_checkpointing: true
+  log_every: 100

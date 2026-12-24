@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rxn2enz"
+version = "0.1.0"
+description = "Dual-scale reaction-conditioned enzyme sequence generation"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.10,<3.13"
+dependencies = ["torch>=2.4", "numpy>=1.24,<2", "rdkit>=2023.9", "PyYAML>=6", "biopython>=1.83"]
+
+[project.optional-dependencies]
+evaluation = ["transformers==4.44.2", "sentencepiece>=0.2", "drfp==0.3.6", "accelerate>=0.30", "tmtools==0.2.0"]
+mapping = ["rxnmapper>=0.4"]
+data = ["duckdb>=1.1"]
+
+[project.scripts]
+rxn2enz-prepare = "rxn2enz.data:main"
+rxn2enz-train = "rxn2enz.train:main"
+rxn2enz-generate = "rxn2enz.generate:main"
+rxn2enz-sequence = "rxn2enz.evaluation.sequence:main"
+rxn2enz-structure = "rxn2enz.evaluation.structure:main"
+rxn2enz-clean = "rxn2enz.evaluation.clean:main"
+rxn2enz-horizyn = "rxn2enz.evaluation.horizyn:main"
+
+[tool.setuptools.packages.find]
+include = ["rxn2enz*"]

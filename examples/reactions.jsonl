@@ -1,0 +1,1 @@
+{"reaction_id":"example_oxidation","full_reaction_smiles":"CCO>>CC=O","principal_reaction_smiles":"CCO>>CC=O","full_mapped_smiles":"[CH3:1][CH2:2][OH:3]>>[CH3:1][CH:2]=[O:3]","target_ecs":["1.1.1.1"]}
