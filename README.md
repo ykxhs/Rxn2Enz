@@ -2,7 +2,7 @@
 
 Rxn2Enz is a reaction-conditioned autoregressive enzyme sequence model. It combines global molecular representations and local reaction-center representations with residue-wise, head-specific gates in a protein decoder.
 
-![Rxn2Enz framework showing global and local reaction encoding and the gated protein decoder](figures/framework.svg)
+[![Rxn2Enz framework showing global and local reaction encoding, the gated protein decoder, and generation outcomes](figures/model.png)](figures/model.pdf)
 
 ## Installation
 
